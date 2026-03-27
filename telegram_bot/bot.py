@@ -85,10 +85,49 @@ _OPENAI_TOOLS: list[ChatCompletionToolParam] = [
         "type": "function",
         "function": {
             "name": "list_products",
-            "description": "Вернуть все товары из каталога",
+            "description": (
+                "Список товаров с пагинацией, сортировкой и фильтром "
+                "по категории"
+            ),
             "parameters": {
                 "type": "object",
-                "properties": {},
+                "properties": {
+                    "limit": {
+                        "type": "integer",
+                        "description": (
+                            "Сколько товаров вернуть (по умолчанию 10, "
+                            "не более 500)"
+                        ),
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "description": (
+                            "Сколько товаров пропустить с начала "
+                            "(по умолчанию 0)"
+                        ),
+                    },
+                    "sorting": {
+                        "type": "string",
+                        "description": (
+                            "Поле: id, name, category, price. "
+                            "Префикс - для убывания, напр. -price"
+                        ),
+                    },
+                    "query": {
+                        "type": "object",
+                        "description": (
+                            "Фильтр: только ключ category — точное имя "
+                            "категории"
+                        ),
+                        "properties": {
+                            "category": {
+                                "type": "string",
+                                "description": "Имя категории",
+                            },
+                        },
+                        "additionalProperties": False,
+                    },
+                },
                 "required": [],
                 "additionalProperties": False,
             },
@@ -113,7 +152,10 @@ _OPENAI_TOOLS: list[ChatCompletionToolParam] = [
         "type": "function",
         "function": {
             "name": "find_product",
-            "description": "Найти товары по подстроке в названии",
+            "description": (
+                "Найти товары по подстроке в названии "
+                "без учёта регистра (включая кириллицу)"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {

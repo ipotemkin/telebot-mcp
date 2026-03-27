@@ -1,4 +1,9 @@
-"""HTTP MCP client (Streamable HTTP) for calling product-mcp tools."""
+"""HTTP MCP client (Streamable HTTP) for calling product-mcp tools.
+
+Аргументы инструментов (limit, offset, sorting, query)
+передаются в MCP как есть из ответа модели.
+Схемы: telegram_bot/bot.py, mcp_server/server.py.
+"""
 
 from __future__ import annotations
 

@@ -9,6 +9,11 @@ from typing import Any
 
 from db import db_connection
 
+_MAX_LIST_LIMIT: int = 500
+_SORT_FIELDS: frozenset[str] = frozenset(
+    {"id", "name", "category", "price"},
+)
+
 _BINOPS: dict[type[ast.operator], Any] = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
@@ -62,23 +67,111 @@ def calculate_expression(expression: str) -> float:
     return _eval_num(tree.body[0].value)
 
 
-def list_products() -> list[dict[str, Any]]:
-    """Return all products as dicts."""
+def _parse_order(sorting: str | None) -> tuple[str, str]:
+    """Whitelist column and ASC/DESC; default id ASC."""
+    if sorting is None:
+        return ("id", "ASC")
+    raw: str = sorting.strip()
+    if not raw:
+        return ("id", "ASC")
+    rev: bool = raw.startswith("-")
+    key: str = raw[1:].strip() if rev else raw
+    if key not in _SORT_FIELDS:
+        msg = f"Недопустимое поле сортировки: {key}"
+        raise ValueError(msg)
+    direction: str = "DESC" if rev else "ASC"
+    return (key, direction)
+
+
+def _normalize_category_filter(
+    query: dict[str, Any] | None,
+) -> str | None:
+    """Return category filter or None; validate keys."""
+    if not query:
+        return None
+    extra: set[str] = set(query.keys()) - {"category"}
+    if extra:
+        msg = f"Неизвестные ключи query: {sorted(extra)}"
+        raise ValueError(msg)
+    raw: Any = query.get("category")
+    if raw is None:
+        return None
+    cat: str = str(raw).strip()
+    if not cat:
+        return None
+    return cat
+
+
+def _row_to_product(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": int(row["id"]),
+        "name": str(row["name"]),
+        "category": str(row["category"]),
+        "price": float(row["price"]),
+    }
+
+
+def _slice_by_limit_offset(
+    rows: list[dict[str, Any]],
+    limit: int,
+    offset: int,
+) -> list[dict[str, Any]]:
+    """Apply offset/limit on already prepared product rows."""
+    start: int = offset
+    end: int = offset + limit
+    return rows[start:end]
+
+
+def list_products(
+    limit: int = 10,
+    offset: int = 0,
+    sorting: str | None = None,
+    query: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Return products with pagination, ORDER BY, optional category filter.
+
+    sorting: "name" ASC, "-name" DESC; поля id, name, category, price.
+    query: category — регистронезависимое имя категории в базе.
+    """
+    if limit < 1:
+        msg = "limit должен быть >= 1"
+        raise ValueError(msg)
+    if offset < 0:
+        msg = "offset должен быть >= 0"
+        raise ValueError(msg)
+    lim: int = min(limit, _MAX_LIST_LIMIT)
+    col: str
+    direction: str
+    col, direction = _parse_order(sorting)
+    category_eq: str | None = _normalize_category_filter(query)
+    parts: list[str] = [
+        "SELECT id, name, category, price FROM products",
+    ]
+    params: list[Any] = []
+    if category_eq is not None:
+        # SQLite lower()/NOCASE do not reliably case-fold Cyrillic.
+        # For robust matching use Python casefold after fetch.
+        pass
+    parts.append(f"ORDER BY {col} {direction}")
+    if category_eq is None:
+        parts.append("LIMIT ? OFFSET ?")
+        params.append(lim)
+        params.append(offset)
+    sql: str = " ".join(parts)
     with db_connection() as conn:
-        cur: sqlite3.Cursor = conn.execute(
-            "SELECT id, name, category, price FROM products ORDER BY id"
-        )
-        rows: list[dict[str, Any]] = []
-        for row in cur.fetchall():
-            rows.append(
-                {
-                    "id": int(row["id"]),
-                    "name": str(row["name"]),
-                    "category": str(row["category"]),
-                    "price": float(row["price"]),
-                }
-            )
+        cur: sqlite3.Cursor = conn.execute(sql, params)
+        rows: list[dict[str, Any]] = [
+            _row_to_product(row) for row in cur.fetchall()
+        ]
+    if category_eq is None:
         return rows
+    filtered: list[dict[str, Any]] = [
+        row
+        for row in rows
+        if row["category"].casefold() == category_eq.casefold()
+    ]
+    return _slice_by_limit_offset(filtered, lim, offset)
 
 
 def list_product_categories() -> list[str]:
@@ -100,24 +193,12 @@ def find_products_by_name(name: str) -> list[dict[str, Any]]:
         return []
     with db_connection() as conn:
         cur: sqlite3.Cursor = conn.execute(
-            """
-            SELECT id, name, category, price FROM products
-            WHERE lower(name) LIKE ?
-            ORDER BY id
-            """,
-            (f"%{needle}%",),
+            "SELECT id, name, category, price FROM products ORDER BY id",
         )
-        out: list[dict[str, Any]] = []
-        for row in cur.fetchall():
-            out.append(
-                {
-                    "id": int(row["id"]),
-                    "name": str(row["name"]),
-                    "category": str(row["category"]),
-                    "price": float(row["price"]),
-                }
-            )
-        return out
+        all_rows: list[dict[str, Any]] = [
+            _row_to_product(row) for row in cur.fetchall()
+        ]
+    return [row for row in all_rows if needle in row["name"].casefold()]
 
 
 def add_product_row(
@@ -129,7 +210,7 @@ def add_product_row(
     clean_name: str = name.strip()
     clean_cat: str = category.strip()
     if not clean_name or not clean_cat:
-        msg = "Имя и категория не могут быть пустыми"
+        msg = "Имя и категория обязательны"
         raise ValueError(msg)
     if price < 0:
         msg = "Цена не может быть отрицательной"

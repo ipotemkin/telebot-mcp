@@ -17,7 +17,7 @@ from tools import add_product_row
 from tools import calculate_expression
 from tools import find_products_by_name
 from tools import list_product_categories
-from tools import list_products as fetch_all_products
+from tools import list_products as fetch_products
 
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -57,10 +57,26 @@ mcp = FastMCP(
 
 
 @mcp.tool()
-def list_products() -> str:
-    """Возвращает полный список товаров из каталога."""
-    data: list[dict[str, Any]] = fetch_all_products()
-    return json.dumps(data, ensure_ascii=False)
+def list_products(
+    limit: int = 10,
+    offset: int = 0,
+    sorting: str | None = None,
+    query: dict[str, Any] | None = None,
+) -> str:
+    """
+    Список товаров: limit/offset, сортировка (name, -price, …),
+    query.category — фильтр по категории.
+    """
+    try:
+        data: list[dict[str, Any]] = fetch_products(
+            limit=limit,
+            offset=offset,
+            sorting=sorting,
+            query=query,
+        )
+        return json.dumps(data, ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}, ensure_ascii=False)
 
 
 @mcp.tool()
